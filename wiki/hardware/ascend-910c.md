@@ -6,12 +6,13 @@ accelerator: npu
 chip: 910c
 interconnect: [single-card, hccs, roce]
 status: verified
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [hardware-profile, ascend, npu, 910c, atlas-a3]
 sources:
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md
+  - cases/2026-12-12-qwen4-35b-a3b-ascend-910c-r7-r8-hybrid-opt.md
   - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
   - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
 ---
@@ -38,6 +39,7 @@ sources:
   - `enable_fused_mc2=3`（与 `=2`）显著优于 `=1`/关闭：单变量相对同卡 `S1_ref_s3` 长文本吞吐 `+17.02%`（`=2` 为 `+15.98%`）；相对同卡 `L0_stock` 短 `+4.53%` / 长 `+11.03%`；在 MTP1 锚点下 `=3` 较 `=2` 再胜 `+4.39%`。Round 5 `DP2xTP1+EP2` 下配合 `GDN_INDEX_RACE_FIX=1`（`D1`）相对 `B0` 提速 `decode_tput +5.65%` / `mixed_interference +13.23%` / `longctx_qsa(16K) +18.07%`。
   - **互斥、平台与 `early_eos` 边界**：`enable_fused_mc2` 在 `ascend_config.py` / `shared_experts.py:280/756` 中会自动禁用共享专家融合（不可叠加）；开启 prefill-side MC2 硬性要求 `HCCL_BUFFSIZE>=1280`（否则初始化失败），且在 EP=2 下设 `1536` 实测反降（短 `-1.08%` / 长 `-0.82%`）；`DECODE_ONLY_MC2=1` 为 910B/A2 专属（`#24290`），在 A3 上会负优化。此外，Round 6 二分隔离（`H6_b0_gdnfix_w8a8`：`MC2=0 + GDN_INDEX_RACE_FIX=1 + DENSE_W8A8=1` 全 4 档 QPS `early_eos 0.00%`）已定位混合 16K chunked prefill `early_eos` 的真正触发源为 `CANN MegaMoe (enable_fused_mc2=3)` 叠加 `MAX_NUM_BATCHED_TOKENS=4096`（`11.8%–23.5%` 早截断；R5 窗口亦见 `8.8%–26.5%`）；两条实证修复路径为：(a) 降至 **`MAX_NUM_BATCHED_TOKENS=2048`**（`D4_final`：`0.5/1.0/3.0 QPS` `0.00%`、`2.0 QPS` `2.94%`，且 `ITL P99` 降 **`-39%..-48%`**），或 (b) 显式开启 **`VLLM_ASCEND_QWEN4_DECODE_ONLY_MC2=1`**（`MB=2048` 全 4 档 QPS `0.00%` `early_eos`，Atlas A3 伴随 **`-7%..-12%`** 吞吐折衷）。
 - **Atlas A3 HDK `25.5.1` PD 分离（`1P+1D` Mooncake 冒烟实测）**：`ASCEND_ENABLE_USE_FABRIC_MEM=1` 可与 Mooncake 原生协同，暖态 D2D KV 传输实测 **`~58–73 GB/s`**；需设 `GBSA_PAGE_SIZE=128`（省略 `--block-size`）、两端一致 `kv_lease_duration=120`、`--no-enable-prefix-caching`、`engram dp_shared_memory=false`、`--network host`、Proxy `/healthcheck`，并省略 `--chat-template` 与 `--reasoning-parser` / `--tool-call-parser qwen4`。
+- **混合 GDN/MoE `DP2` vs `TP2` 与 `EP=1` 通信边界（Qwen4-35B-A3B Round 7–8）**：`2×Ascend 910C` 混推下，`DP=2, TP=1, EP=2` 相比 `TP=2` 在 `decode_tput_v2`、高混推（`mixed_interference_v2`）和长 prefill（`prefill_ttft_v2`）显著占优；在 `TP=2 + MTP` 路径中禁用 `FlashComm1`（MTP `tok/chunk` `-33.8%`）与 `HCCL AICPU`（TPOT `+5%`）。关闭跨 Die 专家并行（`EP=1, MC2=0`）消除跨卡 All-to-All 后可将单并发 TPOT 进一步压至 `10.18–10.40ms` 并保持 `34.45 GiB/Die` 可用 KV Cache，但高混推吞吐略让位于 `EP=2` 的 `r7_best`。
 
 ## 4. 执行模型、图捕获与 Host 耦合特征
 - 重点跟踪 CANN / `torch_npu` / `vllm-ascend` 的图捕获（ACL Graph）、算子融合与异步下发特性迭代；同时核查配套 Host CPU（ARM64/x86）的 NUMA 绑核与 Tokenizer/调度进程是否成为新瓶颈。
@@ -48,6 +50,7 @@ sources:
 - **Dual-DP 全并发预热约束**：`DP>=2` 基准测试必须以 **`>= max(C, dp_size*4)`** 的全目标并发预热，否则正式窗口会触发单次 `11.1 s` `ArgSort` rank 冷启动尖刺。
 - **Host 线程配比**：在确认容器 `nr_throttled=0` 后，2 卡部署将 `OMP_NUM_THREADS` 由 `8` 降至 `4` 可单变量提升长文本吞吐 `+3.88%` 并降低短文本 ITL P99 `-25.3%`（详见 [Host CPU/内存/OS 排查决策树](../../playbooks/host-os-triage.md)）。
 - **无驱动容器 CPU 单测约束**：在未挂载宿主机 NPU 驱动的容器内运行 `pytest` 单元测试时，`import torch` 自动加载 `torch_npu` 会因缺 `libascend_hal.so` 失败；必须注入 `TORCH_DEVICE_BACKEND_AUTOLOAD=0`。
+- **MTP 与小批量融合边界（Qwen4-35B-A3B Round 7–8）**：`DP=2` 混推固定使用 `MTP=1`；`DP=2 + MTP=2` 在高并发 `decode_tput_v2 (C=16)` 会触发 Rank 0 `507014` AI Core 超时，`MTP=3` 二阶接受率仅 `16.6%–16.9%`（`MTP_LOW_POS_ACCEPT`）且增加 TTFT `+11.5%`。小批量 `F1` 融合必须同时配合 token 上限门控（`<=64`，禁设 `<=512` 以防 `prefill_ttft_v2 -9.80%` 回退）与 `FRACTAL_NZ` 格式；同时禁用 `VLLM_USE_FASTOKENS=1`（`fastokens==0.3.5` 因 3-piece BPE 报错静默回退 `tiktoken`）。
 
 ## 5. Profiling 工具链与核心指标
 - 主力工具：`msprof`、`torch_npu.profiler`、`npu-smi`。
@@ -55,7 +58,7 @@ sources:
 - **已测频率观测边界**：910C 在某实测窗口 253 个正式点记录到 `1850/1850 MHz` 且原因码 `0`（与 910B3 随机 INT8 窗口 `1600/1800 MHz` 降频表现不同，不可跨平台套用运行频率分母）；详见 [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md)。
 
 ## 6. 关联实证案例与技术页
-- Qwen4-35B-A3B 实证案例：[Round 1–4](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md) · [Round 5](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md) · [Round 6](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md)
+- Qwen4-35B-A3B 实证案例：[Round 1–4](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md) · [Round 5](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md) · [Round 6](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md) · [Round 7–8](../../cases/2026-12-12-qwen4-35b-a3b-ascend-910c-r7-r8-hybrid-opt.md)
 - Ascend 通用/GEMM 实证案例：[Ascend 三平台 W8A8 GEMM 边界](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md) · [Ascend 性能测量与工具边界反例](../../cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md)
 - 关联技术页：[Ascend 三平台 W8A8 GEMM 布局与分派](../inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) · [Ascend 融合算子数值合同与生命周期](../inference/npu-ascend-operator-numerics-and-async-contracts.md) · [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md) · [vLLM Recipes 跨硬件校准](../inference/vllm-recipes-api-and-cross-hardware-verification.md)
 - 精确筛选命令：`python scripts/query_kb.py --chip 910c`

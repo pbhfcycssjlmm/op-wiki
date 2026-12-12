@@ -2,6 +2,8 @@
 
 > 每次执行 `kb-harvest`、`kb-ingest`、`kb-lint` 或手动重大重构后，在顶部按倒序追加一行记录。
 
+- **2026-12-12** `[harvest]` 新增 Qwen4-35B-A3B `2×Ascend 910C` Round 7–8 混合推理实证案例 `cases/2026-12-12-qwen4-35b-a3b-ascend-910c-r7-r8-hybrid-opt.md`（`DP2` vs `TP2`、`MTP=1/2/3`、`r7_best`、Direct Full MME `2169.85 (+1.20%)`、`msprof`、`EP=1`、`F1<=64+FRACTAL_NZ` 与 `fastokens`/`FlashComm1` 负结果），同步更新 `cases/index.md` 与 `wiki/hardware/ascend-910c.md`。
+
 - **2026-12-11** `[reconcile]` 合入 `upstream/main`（PR #2 / PR #3，`adcbb174`）并追加 Round 6 终版细节：无语义冲突，并行合并 910B1/CANN9.2.1 与 910C Qwen4 全部条目至 `index.md`、`cases/index.md`、`wiki/hardware/ascend-910c.md` 与 `playbooks/inference-triage.md`；在 `cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md` 补齐 `prefill_ttft (8K)` 与 `B0_2048` 全场景同分块对比、NPU 有效利用率跃升轨迹（`33.3%→96.65%`）及框架自带/自研解锁/纯自研诚实归因，并在 `ascend-910c.md` 记录无驱动容器 CPU 单测 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 护栏。
 
 - **2026-12-11** `[harvest]` 完成 Qwen4-35B-A3B Round 6 收官收割（基于 `origin/main @ 9dacbe5`）：新增 L4 案例 `cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md`，沉淀 `early_eos` 二分定因（`H6_b0_gdnfix_w8a8` 全 4 档 QPS `0.00%` 证明 Dev #1/#2 干净；触发源为 `CANN MegaMoe (MC2=3) + MB=4096` 混合 chunked prefill `11.8%–23.5%` 早截断）及两条实证修复（`MB=2048` 与 opt-in `VLLM_ASCEND_QWEN4_DECODE_ONLY_MC2=1`）、`D3`（短输出峰值 `403.85 tok/s/c`, `+72.8% vs S0`）与 `D4_final`（`MB=2048` 帕累托最优，`0.5 QPS` `100%` SLA 通过、Direct MME `2168.88/2800` `+1.16%` PASS）及 `MB=1024..4096` Hybrid `ITL P99 205.9–233.0 ms` 物理硬底（`<200 ms` 需 PD 分离）；增量反哺 `wiki/hardware/ascend-910c.md`、`wiki/inference/vllm-recipes-api-and-cross-hardware-verification.md`、`playbooks/inference-triage.md`、`cases/index.md` 与 `index.md`。
